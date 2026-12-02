@@ -75,6 +75,9 @@ class SignalSpec:
     rise: float = 500e-12
     freq: float = 1e9
     zref: Optional[float] = None
+    match_mm: Optional[float] = None   # repère d'appariement P/N du préréglage (mm), comparé au rapport
+    z_diff: Optional[float] = None     # impédance différentielle de la norme (information, la cible reste celle choisie)
+    note: str = ""                     # source / hypothèses du préréglage
 
     @property
     def f_key(self) -> float:
@@ -86,14 +89,26 @@ class SignalSpec:
 
 # Débits normalisés ; temps de montée : USB 2.0 HS = 500 ps (minimum de la norme, 10–90 %) ;
 # pour les autres, hypothèse 0,3 UI (valeur typique, modifiable par l'utilisateur).
+# MIPI D-PHY : la norme borne le front HS (20–80 %) entre 100 ps et 0,3 UI (≤ 1 Gb/s) ; on prend le front
+# le plus RAPIDE (cas le plus sévère pour la TDR) : 100 ps 20–80 % ≈ 150 ps 10–90 % (front gaussien, × 1,52).
+_CM4 = ("Raspberry Pi CM4 (datasheet RP-008168-DS) : paires 100 Ω, P/N appariés à mieux que 0,15 mm ; "
+        "1 Gb/s par voie (débit max donné pour le DSI, le CSI-2 n'en publie pas) ; front D-PHY le plus rapide "
+        "(100 ps 20–80 %).")
 PRESETS: Dict[str, SignalSpec] = {
-    "USB 2.0 High-Speed (480 Mb/s)": SignalSpec("USB 2.0 High-Speed", "digital", 480e6, 500e-12),
-    "USB 3.x Gen 1 (5 Gb/s)": SignalSpec("USB 3.x Gen 1", "digital", 5e9, 0.3 / 5e9),
-    "USB 3.x Gen 2 (10 Gb/s)": SignalSpec("USB 3.x Gen 2", "digital", 10e9, 0.3 / 10e9),
-    "PCIe Gen 3 (8 GT/s)": SignalSpec("PCIe Gen 3", "digital", 8e9, 0.3 / 8e9),
-    "HDMI 1.4 (3,4 Gb/s par voie)": SignalSpec("HDMI 1.4", "digital", 3.4e9, 0.3 / 3.4e9),
-    "Ethernet 100BASE-TX (125 MBd)": SignalSpec("100BASE-TX", "digital", 125e6, 0.3 / 125e6),
-    "MIPI D-PHY (1,5 Gb/s)": SignalSpec("MIPI D-PHY", "digital", 1.5e9, 0.3 / 1.5e9),
+    "USB 2.0 High-Speed (480 Mb/s)": SignalSpec("USB 2.0 High-Speed", "digital", 480e6, 500e-12, z_diff=90.0),
+    "USB 3.x Gen 1 (5 Gb/s)": SignalSpec("USB 3.x Gen 1", "digital", 5e9, 0.3 / 5e9, z_diff=90.0),
+    "USB 3.x Gen 2 (10 Gb/s)": SignalSpec("USB 3.x Gen 2", "digital", 10e9, 0.3 / 10e9, z_diff=90.0),
+    "PCIe Gen 2 (5 GT/s)": SignalSpec("PCIe Gen 2", "digital", 5e9, 0.3 / 5e9, z_diff=85.0),
+    "PCIe Gen 3 (8 GT/s)": SignalSpec("PCIe Gen 3", "digital", 8e9, 0.3 / 8e9, z_diff=85.0),
+    "HDMI 1.4 (3,4 Gb/s par voie)": SignalSpec("HDMI 1.4", "digital", 3.4e9, 0.3 / 3.4e9, z_diff=100.0),
+    "HDMI 2.0 (6 Gb/s par voie)": SignalSpec("HDMI 2.0", "digital", 6e9, 0.3 / 6e9, z_diff=100.0),
+    "Ethernet 100BASE-TX (125 MBd)": SignalSpec("100BASE-TX", "digital", 125e6, 0.3 / 125e6, z_diff=100.0),
+    "Ethernet 1000BASE-T (125 MBd)": SignalSpec("1000BASE-T", "digital", 125e6, 0.3 / 125e6, z_diff=100.0),
+    "MIPI D-PHY (1,5 Gb/s)": SignalSpec("MIPI D-PHY", "digital", 1.5e9, 0.3 / 1.5e9, z_diff=100.0),
+    "RPi CM4 CSI-2 CAM0 / CAM1 (D-PHY 1 Gb/s par voie)": SignalSpec(
+        "RPi CM4 CSI-2 (D-PHY 1 Gb/s)", "digital", 1e9, 150e-12, match_mm=0.15, z_diff=100.0, note=_CM4),
+    "RPi CM4 DSI DISP0 / DISP1 (D-PHY 1 Gb/s par voie)": SignalSpec(
+        "RPi CM4 DSI (D-PHY 1 Gb/s)", "digital", 1e9, 150e-12, match_mm=0.15, z_diff=100.0, note=_CM4),
     "Numérique personnalisé": SignalSpec("Numérique personnalisé", "digital", 1e9, 100e-12),
     "RF / analogique (fréquence)": SignalSpec("RF", "rf", 0.0, 0.0, 1e9),
 }
@@ -358,9 +373,15 @@ def build_model(tr, kind: str):
                 prof["src"][i] = "nan"
     _refill(prof)
     edges = _edges(prof["s"])
+    comp_inserts = _apply_components(tr, prof, edges)
     inserts: Dict[int, list] = {}
     described = []
     for el in getattr(tr, "elements", None) or []:
+        if el["type"] == "component":
+            k, prims, info = comp_inserts[id(el)]
+            inserts.setdefault(k, []).extend((p, len(described)) for p in prims)
+            described.append({"type": "component", "s_mm": el["s"] * 1e3, "info": info})
+            continue
         prims, info = _element_prims(el, prof, tr, kind)
         if not prims:
             continue
@@ -401,6 +422,50 @@ def build_model(tr, kind: str):
     return prims, prof, described, pads
 
 
+def _apply_components(tr, prof, edges) -> Dict[int, tuple]:
+    """Composants traversés (analyse combinée) : longueur retirée des tronçons de ligne et remplacée
+    par le modèle choisi. Retourne {id(élément): (indice d'insertion, primitives, description)}.
+
+      * "line"        : ligne à l'impédance CIBLE (εeff médian de la ligne) sur la longueur pad à pad ;
+      * "transparent" : rien (entrée et sortie confondues).
+    Les points du tronçon virtuel prennent la source « composant » (longueur nulle dans la cascade).
+    """
+    out: Dict[int, tuple] = {}
+    comps = [el for el in (getattr(tr, "elements", None) or []) if el["type"] == "component"]
+    if not comps:
+        return out
+    chain = tr.target.get("chain") or {}
+    model = chain.get("model", "line")
+    zt = float(tr.target["z_target"])
+    ok = np.array([x == "ok" for x in prof["src"]])
+    e_med = float(np.median(prof["e"][ok])) if ok.any() else 3.0
+    lo, hi = edges[:-1], edges[1:]
+    cut = np.zeros(len(prof["s"]))
+    for el in comps:
+        a, b = el["s"], el["s"] + el["length"]
+        cut += np.clip(np.minimum(hi, b) - np.maximum(lo, a), 0.0, None)
+        for i, x in enumerate(prof["s"]):
+            if a - 1e-9 <= x <= b + 1e-9:
+                prof["src"][i] = "composant"
+        k = int(np.argmin(np.abs(edges[:-1] - a)))
+        L = el["length"]
+        if model == "transparent":
+            prims = []
+            info = (f"composant {el['ref']} traversé ({L * 1e3:.2f} mm pad à pad) : transparent — entrée et sortie "
+                    f"confondues, ni délai ni réflexion (ses pads restent modélisés)")
+        else:
+            prims = [("T", zt, e_med, L)]
+            info = (f"composant {el['ref']} traversé ({L * 1e3:.2f} mm pad à pad) : ligne adaptée {zt:g} Ω, "
+                    f"εeff {e_med:.2f} → délai {L * math.sqrt(e_med) / C_LIGHT * 1e12:.1f} ps, pas de réflexion "
+                    f"(ses pads restent modélisés)")
+        out[id(el)] = (k, prims, info)
+    prof["ds"] = np.maximum(prof["ds"] - cut, 0.0)
+    prof["component_inserts"] = {}
+    for k, prims, _ in out.values():
+        prof["component_inserts"].setdefault(k, []).extend(prims)
+    return out
+
+
 def _refill(prof, keep=("ok", "modèle")):
     """Réinterpole z, εeff, C′ aux points dont la source n'est pas dans `keep`."""
     ok = np.array([x in keep for x in prof["src"]])
@@ -421,7 +486,7 @@ def _ml_of(s11):
 
 
 SECTION_CLASS = {"ok": "dans la tolérance", "high": "trop haut", "low": "trop bas", "pad": "pad (modèle localisé)",
-                 "nan": "interpolé (non calculé)"}
+                 "nan": "interpolé (non calculé)", "component_line": "composant traversé"}
 
 
 def section_contributions(prims, prof, described, zref: float, z_target: float, tol: float, fk: float,
@@ -437,6 +502,8 @@ def section_contributions(prims, prof, described, zref: float, z_target: float, 
     lo, hi = z_target * (1 - tol), z_target * (1 + tol)
 
     def cls(i):
+        if src[i] == "composant":
+            return "component_line"
         if src[i] == "modèle":
             return "pad"
         if src[i] == "nan":
@@ -450,6 +517,9 @@ def section_contributions(prims, prof, described, zref: float, z_target: float, 
         j = i
         while j + 1 < len(s) and cls(j + 1) == c:
             j += 1
+        if c == "component_line":            # longueur nulle : le composant est un élément décrit à part
+            i = j + 1
+            continue
         secs.append({"kind": c, "pts": set(range(i, j + 1)), "els": set(),
                      "s0_mm": edges[i] * 1e3, "s1_mm": edges[j + 1] * 1e3,
                      "z_min": float(z[i:j + 1].min()), "z_max": float(z[i:j + 1].max()),
@@ -482,7 +552,7 @@ def section_contributions(prims, prof, described, zref: float, z_target: float, 
         sec["gain_if_fixed_db"] = ml_full - sec["ml_if_fixed_db"]
         sec["length_mm"] = sec["s1_mm"] - sec["s0_mm"]
         sec["label"] = SECTION_CLASS.get(sec["kind"], {"via": "via", "corner": "coin", "slot": "fente",
-                                                        "stub": "stub"}.get(sec["kind"], sec["kind"]))
+                                                        "stub": "stub", "component": "composant"}.get(sec["kind"], sec["kind"]))
     secs.sort(key=lambda x: -x["ml_alone_db"])
     curves = []
     if f is not None:
@@ -515,13 +585,20 @@ def analyze_target(tr, spec: SignalSpec, n_plot: int = 301, lumped: bool = True)
     if not lumped:
         # ligne seule : les pads sont remplacés par l'impédance de la piste (interpolation)
         _refill(prof, keep=("ok",))
-        prims = [("T", float(z), float(e), float(d)) for z, e, d in zip(prof["z"], prof["e"], prof["ds"])]
+        ins = prof.get("component_inserts", {})
+        prims = []
+        for i, (z_, e_, d_) in enumerate(zip(prof["z"], prof["e"], prof["ds"])):
+            prims.extend(ins.get(i, []))                  # composants traversés : même modèle que le calcul complet
+            prims.append(("T", float(z_), float(e_), float(d_)))
     s, ds, z = prof["s"], prof["ds"], prof["z"]
     src = prof["src"]
     zref = spec.zref or tr.target["z_target"]
     fk = spec.f_key
     fmax = max(3 * fk, 1e6)
     f = np.linspace(0, fmax, n_plot)
+    # longueur électrique : tronçons de ligne + composants traversés modélisés en ligne (modèle « line »)
+    L_line = float(np.sum(ds)) + sum(p[3] for ins in prof.get("component_inserts", {}).values() for p in ins
+                                     if p[0] == "T")
     s11, s21 = cascade(prims, zref, f)
     s11k, s21k = cascade(prims, zref, np.array([fk]))
     g = np.abs(s11)
@@ -531,7 +608,7 @@ def analyze_target(tr, spec: SignalSpec, n_plot: int = 301, lumped: bool = True)
     interp = np.array([x == "nan" for x in src])
     noref = np.array([x == "no_reference" for x in prof["status"]])
     out = {
-        "spec": spec.to_dict(), "zref": zref, "f_key": fk, "length_mm": float(np.sum(ds) * 1e3),
+        "spec": spec.to_dict(), "zref": zref, "f_key": fk, "length_mm": float(L_line * 1e3),
         "interpolated_pct": float(100 * ds[interp].sum() / max(ds.sum(), 1e-15)),
         "no_reference_mm": float(ds[noref].sum() * 1e3),
         "lumped": bool(lumped), "elements": described if lumped else [], "pads": pads if lumped else [],
@@ -541,7 +618,8 @@ def analyze_target(tr, spec: SignalSpec, n_plot: int = 301, lumped: bool = True)
         "vswr_at_fkey": float((1 + gk) / (1 - gk)) if gk < 1 else float("inf"),
         "worst_s11_db_in_band": float(_db(g[band]).max()),
         "worst_mismatch_loss_db_in_band": float(ml[band].max()),
-        "gamma_static_pct": float(100 * np.max(np.abs((z - zref) / (z + zref)))),
+        "gamma_static_pct": float(100 * np.max(np.abs((z[ds > 0] - zref) / (z[ds > 0] + zref)))) if (ds > 0).any()
+        else float("nan"),
         "curve_f_hz": f.tolist(), "curve_s11_db": _db(s11).tolist(), "curve_ml_db": ml.tolist(),
         "profile_s_mm": (s * 1e3).tolist(), "profile_z": z.tolist(),
         "quality_at_fkey": quality(float(-_db(gk))),
@@ -561,7 +639,7 @@ def analyze_target(tr, spec: SignalSpec, n_plot: int = 301, lumped: bool = True)
         out["sections"] = secs
         out["section_curves"] = curves
     if spec.kind == "digital" and spec.rise > 0:
-        x, zt, rho = _tdr_prims(prims, zref, spec.rise, float(np.sum(ds)))
+        x, zt, rho = _tdr_prims(prims, zref, spec.rise, L_line)
         step = max(1, len(x) // 400)
         out.update({
             "tdr_x_mm": (x[::step] * 1e3).tolist(), "tdr_z": zt[::step].tolist(),

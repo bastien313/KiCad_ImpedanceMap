@@ -1,0 +1,128 @@
+{
+ "_source": "https://jlcpcb.com/impedance (calculateur, onglet 8 couches) + API getImpedanceTemplateSettings",
+ "_fetched": "2026-12-02",
+ "_comment": "Préréglages ajoutés à la main, absents de la page HTML lue par tools/fetch_jlcpcb_stackups.py : ce fichier n'est PAS régénéré par l'outil et ses entrées s'ajoutent à jlcpcb_stackups.json au chargement.",
+ "presets": {
+  "JLC08161H-7628": {
+   "name": "JLC08161H-7628",
+   "source": "jlcpcb:JLC08161H-7628",
+   "units": "mm",
+   "official": true,
+   "notes": "Relevé sur le calculateur d'impédance JLCPCB le 2026-12-02 (8 couches, 1,6 mm, 1 oz / 0,5 oz, épaisseur finie annoncée 1,59 mm ±10 %) : prepregs externes 7628 RC49% 0,2104 mm, prepregs internes 0,2028 mm (résine absorbée par le cuivre interne des deux côtés), cores 0,2 mm H/HOZ sans cuivre ; total 1,5876 mm. Dk de jlcpcb.com/impedance. Template avec supplément chez JLCPCB.",
+   "layers": [
+    {
+     "kind": "mask",
+     "name": "F.Mask",
+     "thickness": 0.03048,
+     "er": 3.8,
+     "mask_c2": 0.01524,
+     "material": "JLCPCB solder mask"
+    },
+    {
+     "kind": "copper",
+     "name": "L1",
+     "thickness": 0.035
+    },
+    {
+     "kind": "dielectric",
+     "name": "prepreg 1",
+     "thickness": 0.2104,
+     "er": 4.4,
+     "material": "Prepreg 7628*1",
+     "dielectric_type": "prepreg"
+    },
+    {
+     "kind": "copper",
+     "name": "L2",
+     "thickness": 0.0152
+    },
+    {
+     "kind": "dielectric",
+     "name": "core 2",
+     "thickness": 0.2,
+     "er": 4.6,
+     "material": "Core (0.2mm H/HOZ without copper)",
+     "dielectric_type": "core"
+    },
+    {
+     "kind": "copper",
+     "name": "L3",
+     "thickness": 0.0152
+    },
+    {
+     "kind": "dielectric",
+     "name": "prepreg 3",
+     "thickness": 0.2028,
+     "er": 4.4,
+     "material": "Prepreg 7628*1",
+     "dielectric_type": "prepreg"
+    },
+    {
+     "kind": "copper",
+     "name": "L4",
+     "thickness": 0.0152
+    },
+    {
+     "kind": "dielectric",
+     "name": "core 4",
+     "thickness": 0.2,
+     "er": 4.6,
+     "material": "Core (0.2mm H/HOZ without copper)",
+     "dielectric_type": "core"
+    },
+    {
+     "kind": "copper",
+     "name": "L5",
+     "thickness": 0.0152
+    },
+    {
+     "kind": "dielectric",
+     "name": "prepreg 5",
+     "thickness": 0.2028,
+     "er": 4.4,
+     "material": "Prepreg 7628*1",
+     "dielectric_type": "prepreg"
+    },
+    {
+     "kind": "copper",
+     "name": "L6",
+     "thickness": 0.0152
+    },
+    {
+     "kind": "dielectric",
+     "name": "core 6",
+     "thickness": 0.2,
+     "er": 4.6,
+     "material": "Core (0.2mm H/HOZ without copper)",
+     "dielectric_type": "core"
+    },
+    {
+     "kind": "copper",
+     "name": "L7",
+     "thickness": 0.0152
+    },
+    {
+     "kind": "dielectric",
+     "name": "prepreg 7",
+     "thickness": 0.2104,
+     "er": 4.4,
+     "material": "Prepreg 7628*1",
+     "dielectric_type": "prepreg"
+    },
+    {
+     "kind": "copper",
+     "name": "L8",
+     "thickness": 0.035
+    },
+    {
+     "kind": "mask",
+     "name": "B.Mask",
+     "thickness": 0.03048,
+     "er": 3.8,
+     "mask_c2": 0.01524,
+     "material": "JLCPCB solder mask"
+    }
+   ]
+  }
+ }
+}

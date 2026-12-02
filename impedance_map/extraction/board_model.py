@@ -68,6 +68,8 @@ class Seg:
     end: Pt
     mid: Optional[Pt] = None          # arc si non None
     synthetic: bool = False           # tronçon déduit d'une zone du net (sampling.zone_bridges)
+    component: str = ""               # tronçon virtuel À TRAVERS un composant (analyse combinée, chains.py) :
+                                      # référence du composant ; pas de cuivre (exclu des coupes)
 
     @property
     def is_arc(self) -> bool:
@@ -246,7 +248,7 @@ class BoardModel:
         if layer not in self._layer_cache:
             geoms: Dict[str, list] = {}
             for s in self.segs:
-                if s.layer == layer:
+                if s.layer == layer and not s.component:     # tronçon à travers un composant : pas de cuivre
                     geoms.setdefault(s.net, []).append(s.geometry())
             for v in self.vias:
                 if layer in v.layers:

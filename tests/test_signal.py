@@ -102,3 +102,13 @@ def test_section_contributions_single_defect():
     assert secs[0]["rl_if_fixed_db"] > 100
     assert all(x["ml_alone_db"] < 1e-9 for x in secs[1:])
     assert out["section_curves"] and len(out["section_curves"][0]["ml"]) == len(out["curve_f_hz"])
+
+
+def test_cm4_csi2_preset():
+    from impedance_map.analysis.signal import PRESETS
+    sp = PRESETS["RPi CM4 CSI-2 CAM0 / CAM1 (D-PHY 1 Gb/s par voie)"]
+    assert sp.kind == "digital" and sp.bitrate == 1e9 and sp.f_key == 0.5e9
+    assert sp.match_mm == 0.15 and sp.z_diff == 100.0
+    assert 100e-12 < sp.rise < 200e-12                     # front D-PHY rapide (≈ 100 ps 20–80 %)
+    d = sp.to_dict()
+    assert d["match_mm"] == 0.15 and "CM4" in d["note"]

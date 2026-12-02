@@ -286,7 +286,8 @@ def fig_tdr(sig: dict, tr: TargetReport) -> Optional[str]:
     return _png(fig)
 
 
-TYPE_FR = {"pad": "pad", "via": "via / broche", "corner": "coin", "slot": "fente", "stub": "stub"}
+TYPE_FR = {"pad": "pad", "via": "via / broche", "corner": "coin", "slot": "fente", "stub": "stub",
+           "component": "composant traversé"}
 
 
 def _elements_html(sig: dict) -> str:
@@ -317,7 +318,27 @@ def fig_pair_skew(pair: dict) -> Optional[str]:
     k = math.sqrt(pair["eps_eff"]) / 299_792_458.0 * 1e-3 * 1e12        # ps par mm
     fig, ax = plt.subplots(figsize=(9.5, 2.6))
     ax.axhline(0, color=INK2, linewidth=0.8)
-    ax.plot(x, d, color=BLUE, linewidth=1.8, drawstyle="steps-mid")
+    meas = pair.get("curve_measured")
+    if meas and len(meas) == len(x):
+        # tronçons non mesurés (virage, serpentin, éventail, composant) : écart interpolé, fond grisé
+        i0 = 0
+        first = True
+        while i0 < len(x) - 1:
+            if meas[i0] and meas[i0 + 1]:
+                i0 += 1
+                continue
+            j = i0 + 1
+            while j < len(x) - 1 and not meas[j]:
+                j += 1
+            ax.axvspan(x[i0], x[j], color="#e6e6e6", zorder=0, linewidth=0,
+                       label="interpolé (virage, serpentin, éventail, composant)" if first else None)
+            first = False
+            i0 = j
+        ax.plot(x, d, color=BLUE, linewidth=1.8, zorder=3)
+        if not first:
+            ax.legend(loc="lower left", fontsize=7, frameon=False)
+    else:
+        ax.plot(x, d, color=BLUE, linewidth=1.8, drawstyle="steps-mid")
     if "worst_step_at_mm" in pair:
         ax.axvline(pair["worst_step_at_mm"], color=RED, linewidth=0.8, linestyle="--")
         ax.annotate(f"plus forte marche : {pair['worst_step_mm']:.2f} mm", (pair["worst_step_at_mm"], 1),
@@ -328,12 +349,43 @@ def fig_pair_skew(pair: dict) -> Optional[str]:
     sec = ax.secondary_yaxis("right", functions=(lambda v: v * k, lambda v: v / k))
     sec.set_ylabel("skew (ps)")
     unc = pair.get("uncoupled_delta_mm")
-    ax.set_title(f"Écart de longueur cumulé P − N sur la partie couplée (marches = où le déséquilibre se crée) ; "
+    ax.set_title(f"Écart de longueur cumulé P − N le long du tracé (les montées montrent où le déséquilibre se crée) ; "
                  f"total {pair['delta_mm']:+.2f} mm = {pair['skew_ps']:+.1f} ps"
                  + (f", dont {unc:+.2f} mm aux extrémités découplées" if unc is not None and abs(unc) > 0.005 else ""),
                  loc="left", fontsize=8.5, color=INK)
     fig.tight_layout()
     return _png(fig)
+
+
+def _chain_html(tr: TargetReport) -> str:
+    """Analyse combinée : nets enchaînés, composants traversés et modèle appliqué."""
+    ch = (tr.target or {}).get("chain")
+    if not ch:
+        return ""
+
+    def strand(nets, refs):
+        out = []
+        for k, n in enumerate(nets):
+            out.append(f"<code>{_esc(n)}</code>")
+            if k < len(refs):
+                out.append(f" ▸ <b>{_esc(refs[k])}</b> ▸ ")
+        return "".join(out)
+
+    rows = [("Brin P" if ch.get("n") else "Tracé", strand(ch["p"], ch.get("components_p", [])))]
+    if ch.get("n"):
+        rows.append(("Brin N", strand(ch["n"], ch.get("components_n", []))))
+    comp = (tr.pair or {}).get("components") if tr.pair else None
+    rows.append(("Composant traversé", _esc(ch.get("model_label", ch.get("model", "")))))
+    if comp:
+        rows.append(("Longueur pad à pad des composants P / N",
+                     f"{comp['len_p_mm']:.2f} / {comp['len_n_mm']:.2f} mm — "
+                     + ("comptée dans les longueurs" if comp["counted"] else "exclue des longueurs")))
+    table = "<table><tbody>" + "".join(f"<tr><td style='text-align:left'>{a}</td><td style='text-align:left'>{b}</td></tr>"
+                                       for a, b in rows) + "</tbody></table>"
+    return ("<div class='card'><b>Analyse combinée (chaîne à travers des composants)</b>" + table +
+            "<p class='sub'>La nature des composants n'est pas connue : leur corps n'est pas simulé (modèle "
+            "ci-dessus). Leurs pads restent du cuivre du tracé et sont vus par les coupes comme tout pad sur le "
+            "trajet. Les points situés entre les pads d'un composant ne sont pas calculés.</p></div>")
 
 
 def _pair_html(tr: TargetReport) -> str:
@@ -350,6 +402,19 @@ def _pair_html(tr: TargetReport) -> str:
             ("Couches P / N", f"{', '.join(p['layers_p'])} / {', '.join(p['layers_n'])}"
              + (" — <span class='warn'>les deux brins ne suivent pas les mêmes couches</span>"
                 if p["layers_p"] != p["layers_n"] else ""))]
+    spec = sig.get("spec") or {}
+    zd, zt = spec.get("z_diff"), (tr.target or {}).get("z_target")
+    if zd and zt and abs(zd - zt) > 0.5:
+        rows.append(("Impédance de la norme", f"<span class='warn'>{zd:g} Ω pour {_esc(spec['name'])}, cible analysée "
+                                              f"{zt:g} Ω</span> (netclass ou réglage « Différentielle »)"))
+    if spec.get("note"):
+        rows.append(("Préréglage", _esc(spec["note"])))
+    m = spec.get("match_mm")
+    if m:
+        ok = abs(p["delta_mm"]) <= m
+        rows.append((f"Appariement P/N — repère {_esc(sig['spec']['name'])}",
+                     f"|{p['delta_mm']:+.3f}| mm {'≤' if ok else '>'} {m:g} mm "
+                     + ("<span class='ok'>conforme</span>" if ok else "<span class='warn'>hors repère</span>")))
     if sig.get("skew_pct_rise") is not None:
         rows.append(("Skew / temps de montée", f"{sig['skew_pct_rise']:.1f} % (repère : ≤ 10 %)"))
     if sig.get("skew_pct_ui") is not None:
@@ -506,7 +571,7 @@ main{max-width:1080px;margin:0 auto;padding:24px 16px 64px}h1{font-size:22px;mar
 h3{font-size:15px;margin:20px 0 6px}.sub{color:var(--ink2)}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin:10px 0;overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}th{color:var(--ink2);font-weight:600}td.bad{color:var(--bad);font-weight:600}
-img{max-width:100%;height:auto;display:block;background:#fff;border-radius:4px}ul{margin:4px 0;padding-left:20px}.warn{color:var(--warn)}
+img{max-width:100%;height:auto;display:block;background:#fff;border-radius:4px}ul{margin:4px 0;padding-left:20px}.warn{color:var(--warn)}.ok{color:#2e7d32}
 code{font-size:12px}details summary{cursor:pointer;color:var(--ink2)}
 """
 
@@ -575,6 +640,7 @@ def build_report(run: AnalysisRun, engine: Optional[Engine] = None, bm=None, pat
     parts.append("<h2>Détail par cible</h2>")
     for tr in run.targets:
         parts.append(f"<h3>{_esc(tr.label)}</h3>")
+        parts.append(_chain_html(tr))
         z = fig_zs(tr)
         if z:
             parts.append("<div class='card'><img alt='Z le long du tracé' src='" + z + "'></div>")
@@ -646,5 +712,8 @@ réellement présent dans la coupe sert de référence (fentes et changements de
 <li>Hors périmètre : pertes (tan δ, conducteur), dispersion en fréquence, rugosité, effet de peau,
 couplage 3D le long de la ligne. Les valeurs sont des impédances statiques (basse fréquence du modèle quasi-TEM).</li>
 <li>Précision de la géométrie : épaisseurs et εr du stackup choisi ; masque conforme (c1 sur substrat, c2 sur piste).</li>
+<li>Analyse combinée : les composants traversés (condensateur de liaison, self de mode commun…) ne sont pas
+simulés ; modèle « ligne adaptée » (délai de la longueur pad à pad, sans réflexion) ou « transparent » (entrée et
+sortie confondues). Self de mode commun : entrée et sortie d'un enroulement supposées en face l'une de l'autre.</li>
 </ul></div>
 """

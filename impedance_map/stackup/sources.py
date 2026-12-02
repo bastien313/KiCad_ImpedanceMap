@@ -22,6 +22,13 @@ def _presets_raw() -> dict:
     if _PRESETS_CACHE is None:
         with open(DATA / "jlcpcb_stackups.json", "r", encoding="utf-8") as f:
             _PRESETS_CACHE = json.load(f)
+        # préréglages ajoutés à la main (8 couches…), absents de la page lue par
+        # tools/fetch_jlcpcb_stackups.py : fichier séparé, jamais régénéré, ajouté sans écraser
+        extra = DATA / "jlcpcb_stackups_extra.json"
+        if extra.exists():
+            with open(extra, "r", encoding="utf-8") as f:
+                for name, d in json.load(f).get("presets", {}).items():
+                    _PRESETS_CACHE["presets"].setdefault(name, d)
     return _PRESETS_CACHE
 
 

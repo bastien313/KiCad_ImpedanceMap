@@ -44,10 +44,12 @@ KiCad (API IPC)            fichier .kicad_pcb (+ .kicad_pro)
 | `stackup/model.py` | `Stackup`, `StackupLayer`, JSON, disposition verticale | non |
 | `stackup/sources.py` | préréglages JLCPCB, `from_kipy`, `from_kicad_pcb_tree`, `load_stackup` | kipy optionnel |
 | `stackup/data/jlcpcb_stackups.json` | données JLCPCB (générées par `tools/fetch_jlcpcb_stackups.py`) | — |
+| `stackup/data/jlcpcb_stackups_extra.json` | préréglages JLCPCB ajoutés à la main (8 couches), jamais régénérés | — |
 | `extraction/board_model.py` | `BoardModel`, `Seg`, `ViaObj`, `PadObj`, `ZoneObj`, `LayerCopper.cut` | non |
 | `extraction/sexpr.py`, `file_reader.py` | lecture .kicad_pcb / .kicad_pro | non |
 | `extraction/kipy_reader.py` | lecture en direct (kipy), `wait_idle`, noms/enum de couches | **oui** |
 | `extraction/targets.py` | cibles, paires (netclass puis suffixes), Z depuis le nom de netclass | non |
+| `extraction/chains.py` | analyse combinée : chaînes de nets à travers des composants série, brin partenaire, `BoardModel` dérivé (net virtuel + tronçons `Seg.component` sans cuivre) | non |
 | `analysis/pair.py` | symétrie d'une paire : longueurs, skew, écart cumulé, part des extrémités découplées | non |
 | `extraction/sampling.py` | chaînage, échantillonnage, zones de discontinuité, tronçons issus des zones du net (`zone_bridges`) | non |
 | `extraction/crosssection.py` | coupe 2D, rôles, références, troncature | non |

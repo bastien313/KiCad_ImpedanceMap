@@ -24,6 +24,10 @@ from ..viz.overlay_plan import OverlayOptions, plan_overlay
 
 log = logging.getLogger("impedance_map")
 
+COMPONENT_KEYS = ["line", "transparent"]
+COMPONENT_CHOICES = {"line": "ligne adaptée (délai de la longueur pad à pad, pas de réflexion)",
+                     "transparent": "transparent (entrée et sortie confondues)"}
+
 
 def settings_path() -> pathlib.Path:
     from ..analysis.cache import default_cache_dir
@@ -37,6 +41,8 @@ class UiSettings:
     nets: List[str] = field(default_factory=list)
     netclass: str = ""
     detect_pairs: bool = True
+    combine_chain: bool = False             # analyse combinée à travers les composants série (chains.py)
+    component_model: str = "line"           # line / transparent
     z_single: float = 50.0
     z_diff: float = 100.0
     z_from_netclass: bool = True
@@ -100,7 +106,8 @@ class UiSettings:
         if base.kind == "rf":
             name = f"RF {self.sig_freq_mhz:g} MHz"
         return SignalSpec(name, base.kind, self.sig_bitrate_mbps * 1e6, self.sig_rise_ps * 1e-12,
-                          self.sig_freq_mhz * 1e6, self.sig_zref or None)
+                          self.sig_freq_mhz * 1e6, self.sig_zref or None, match_mm=base.match_mm,
+                          z_diff=base.z_diff, note=base.note)
 
     def overlay_options(self) -> OverlayOptions:
         return OverlayOptions(layer_ok=self.layer_ok, layer_high=self.layer_high, layer_low=self.layer_low,
@@ -117,6 +124,8 @@ class Controller:
         self.last_run: Optional[AnalysisRun] = None
         self.last_engine: Optional[Engine] = None
         self.notes: List[str] = []
+        self.run_bm: Optional[BoardModel] = None     # board analysé (dérivé en analyse combinée)
+        self.target_notes: List[str] = []
 
     # ------------------------------------------------------------------ connexion / lecture
     @property
@@ -202,6 +211,14 @@ class Controller:
     def targets_for(self, s: UiSettings) -> List[Target]:
         kw = dict(z_single=s.z_single, z_diff=s.z_diff, tol=s.tol_pct / 100.0, pair_detection=s.detect_pairs,
                   z_from_class=s.z_from_netclass)
+        self.run_bm, self.target_notes = self.bm, []
+        if s.combine_chain and s.target_mode in ("selection", "nets"):
+            from ..extraction.chains import combined_targets
+            nets = self.selection_nets() if s.target_mode == "selection" else s.nets
+            if not nets:
+                raise ValueError("Analyse combinée : sélectionnez (ou cochez) les nets de la chaîne.")
+            self.run_bm, targets, self.target_notes = combined_targets(self.bm, nets, model=s.component_model, **kw)
+            return targets
         if s.target_mode == "pairs":
             return build_targets(self.bm, all_pairs=True, **kw)
         if s.target_mode == "netclass":
@@ -220,9 +237,9 @@ class Controller:
         if not targets:
             raise ValueError("Aucune cible routée à analyser.")
         st = self.stackup_for(s)
-        eng = Engine(self.bm, st, s.analysis_options(), progress=progress, cancel=cancel)
+        eng = Engine(self.run_bm or self.bm, st, s.analysis_options(), progress=progress, cancel=cancel)
         run = eng.run(targets)
-        run.warnings = self.notes + run.warnings
+        run.warnings = self.notes + self.target_notes + run.warnings
         if s.sig_enabled:
             from ..analysis.signal import analyze_run
             progress(1.0, "Intégrité du signal")
@@ -243,7 +260,7 @@ class Controller:
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         d = self.output_dir()
         html_path = d / f"{stem}_impedance_{ts}.html"
-        build_report(run, self.last_engine, self.bm, path=html_path)
+        build_report(run, self.last_engine, self.run_bm or self.bm, path=html_path)
         run.to_json(d / f"{stem}_impedance_{ts}.json")
         if open_it:
             webbrowser.open(html_path.as_uri())

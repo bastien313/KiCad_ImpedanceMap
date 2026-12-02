@@ -297,6 +297,13 @@ def build_elements(bm, stackup, target, paths, samples, return_distance: float,
     acc = 0.0
     elems += pin_elements(bm, stackup, net, main, return_distance)
     for k, e in enumerate(main.elems):
+        if e.seg.component:
+            # composant traversé (analyse combinée) : modèle choisi par l'utilisateur, appliqué par signal.py
+            elems.append({"type": "component", "s": acc, "length": e.seg.length, "ref": e.seg.component,
+                          "pos": list(e.start), "layer": e.seg.layer})
+        if k > 0 and (e.seg.component or main.elems[k - 1].seg.component):
+            acc += e.seg.length
+            continue
         if k > 0:
             a = main.elems[k - 1]
             if a.seg.layer != e.seg.layer:
@@ -347,7 +354,7 @@ def _barrel_elements(bm, stackup, net, main, return_distance) -> List[dict]:
     out = pin_elements(bm, stackup, net, main, return_distance)
     acc = 0.0
     for k, e in enumerate(main.elems):
-        if k > 0:
+        if k > 0 and not (e.seg.component or main.elems[k - 1].seg.component):
             a = main.elems[k - 1]
             if a.seg.layer != e.seg.layer or bm.through_pad_at(a.end, net) is not None:
                 v = via_element(bm, stackup, net, a.end, a.seg.layer, e.seg.layer if a.seg.layer != e.seg.layer

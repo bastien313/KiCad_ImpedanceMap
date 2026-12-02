@@ -1,5 +1,42 @@
 # Journal des modifications
 
+## 0.4.2 — 2026-12-02
+* **Serpentins (tortillons)** : le cuivre du même net vu dans une coupe mais appartenant à une AUTRE
+  portion du tracé (jambe voisine d'un serpentin, retour du tracé sur lui-même : sur l'axe du tracé et à
+  plus de 1,5 × la distance latérale + w le long du chemin) est un conducteur voisin au repos (0 V), et
+  non plus une discontinuité « cuivre du même net » fusionnée au signal par le modèle localisé (qui
+  donnait ~57 Ω sur chaque jambe). Paire CSI-2 réelle en accordéon : réflexion crête TDR 22,7 % → 3,0 %,
+  RL à Nyquist 15,5 → 30,4 dB, jambes calculées à ~98 Ω. Avertissement par cible (`far_legs`) ; le
+  couplage réel entre jambes (signal décalé) n'est pas modélisé.
+
+## 0.4.1 — 2026-12-02
+* **Préréglages de signal** : Raspberry Pi CM4 CSI-2 (CAM0 2 voies / CAM1 4 voies) et DSI — D-PHY 1 Gb/s
+  par voie, front 150 ps 10–90 % (≈ 100 ps 20–80 %, le plus rapide de la norme), paires 100 Ω, repère
+  d'appariement P/N 0,15 mm (datasheet CM4) ; PCIe Gen 2 (5 GT/s), HDMI 2.0 (6 Gb/s), Ethernet 1000BASE-T.
+  `SignalSpec` gagne `match_mm`, `z_diff` (impédance de la norme) et `note` : le rapport compare l'écart
+  P − N au repère et signale une cible différente de l'impédance de la norme.
+* **Écart cumulé P − N progressif** : mesuré là où les brins sont parallèles, interpolé ailleurs (virage,
+  serpentin, éventail, composant ; zones grisées) avec les ancres (0, 0) au départ et (L, écart total) à
+  l'arrivée ; la courbe monte au fil du déséquilibre et finit sur l'écart total, sans pic de projection.
+  Corrige aussi l'axe en ps de la figure (variable écrasée).
+
+## 0.4.0 — 2026-12-02
+* **Analyse combinée à travers des composants** (`extraction/chains.py`, option du dialogue, `--chain`) :
+  les nets reliés par des composants série de 2 à 4 pads (condensateur de liaison, self de mode commun,
+  ferrite, résistance série) forment un seul tracé, sur un `BoardModel` dérivé (nets renommés en un net
+  virtuel, tronçon virtuel `Seg.component` entre les extrémités de piste dans les pads, sans cuivre).
+  Brin partenaire trouvé par les noms (y compris `Net-(U1-TX+)`) et vérifié par ses composants ; self de
+  mode commun : enroulements supposés en face ; inversion de polarité nominale signalée. Modèle du
+  composant au choix : **ligne adaptée** (délai de la longueur pad à pad, sans réflexion) ou
+  **transparent** (longueur exclue) — cascade (`signal._apply_components`), longueurs et écart cumulé de
+  la paire (`pair.py`), élément « composant traversé » dans le rapport, bloc « Analyse combinée ».
+* **Écart cumulé P − N** : la courbe ne garde que les points où P et N sont parallèles (≤ 5°) et à
+  l'écartement typique (0,5 à 1,5 × la médiane). Les éventails d'entrée de pad, les vias et les
+  serpentins ne créent plus de pics de projection : l'écart qu'ils créent apparaît en marche nette.
+* **Stackup JLC08161H-7628** (8 couches, 1,6 mm, relevé sur le calculateur JLCPCB) dans
+  `stackup/data/jlcpcb_stackups_extra.json`, fichier ajouté au chargement et non écrasé par
+  `tools/fetch_jlcpcb_stackups.py`.
+
 ## 0.3.1 — 2026-09-30
 Correctifs issus d'un board réel (ligne coplanaire 50 Ω sur B.Cu routée en arcs, rétrécie aux pads,
 bordée de vias GND et prolongée par des zones du net) : 4 % de la longueur calculée → 97 %.

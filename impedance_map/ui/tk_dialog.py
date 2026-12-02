@@ -12,7 +12,7 @@ import traceback
 from tkinter import filedialog, messagebox, ttk
 
 from ..analysis import Cancelled
-from .controller import Controller, UiSettings
+from .controller import COMPONENT_CHOICES, COMPONENT_KEYS, Controller, UiSettings
 
 USER_LAYERS = [f"User.{i}" for i in range(1, 10)] + ["Eco1.User", "Eco2.User", "Cmts.User", "Dwgs.User"]
 
@@ -60,6 +60,11 @@ class TkApp:
         self.cls.grid(row=5, column=0, sticky="ew")
         ttk.Checkbutton(f, text="Détecter les paires", variable=self.var("detect_pairs", s.detect_pairs, tk.BooleanVar)
                         ).grid(row=6, column=0, sticky="w")
+        ttk.Checkbutton(f, text="Analyse combinée (nets reliés par des composants série)",
+                        variable=self.var("combine_chain", s.combine_chain, tk.BooleanVar)).grid(row=7, column=0, sticky="w")
+        self.chain_model = ttk.Combobox(f, values=[COMPONENT_CHOICES[k] for k in COMPONENT_KEYS], state="readonly")
+        self.chain_model.set(COMPONENT_CHOICES.get(s.component_model, COMPONENT_CHOICES["line"]))
+        self.chain_model.grid(row=8, column=0, sticky="ew")
 
         f = ttk.LabelFrame(main, text="Impédance cible", padding=6)
         f.grid(row=2, column=0, sticky="nsew", padx=4, pady=4)
@@ -177,6 +182,8 @@ class TkApp:
         s.nets = [self.lb.get(i) for i in self.lb.curselection()]
         s.netclass = self.cls.get()
         s.detect_pairs = self.v["detect_pairs"].get()
+        s.combine_chain = self.v["combine_chain"].get()
+        s.component_model = next((k for k in COMPONENT_KEYS if COMPONENT_CHOICES[k] == self.chain_model.get()), "line")
         s.z_single, s.z_diff, s.tol_pct = self._f("z_single", 50), self._f("z_diff", 100), self._f("tol_pct", 10)
         s.z_from_netclass = self.v["z_from_netclass"].get()
         s.stackup_mode = self.v["stackup_mode"].get()

@@ -60,3 +60,15 @@ def test_invalid_stackup_rejected():
                                    {"kind": "copper", "name": "B.Cu", "thickness": 0.035}]}
     with pytest.raises(ValueError):
         Stackup.from_dict(d)
+
+
+def test_jlc_8l_7628_extra_preset():
+    """Préréglage 8 couches ajouté à la main (jlcpcb_stackups_extra.json), relevé sur le calculateur JLCPCB."""
+    assert "JLC08161H-7628" in jlcpcb_presets(8)
+    st = jlcpcb_stackup("JLC08161H-7628")
+    assert st.n_copper == 8 and st.validate() == []
+    diel = [l for l in st.layers if l.kind == "dielectric"]
+    assert [round(l.thickness / MM, 4) for l in diel] == [0.2104, 0.2, 0.2028, 0.2, 0.2028, 0.2, 0.2104]
+    assert [l.dielectric_type for l in diel] == ["prepreg", "core"] * 3 + ["prepreg"]
+    cu_diel = sum(l.thickness for l in st.layers if l.kind != "mask")
+    assert cu_diel / MM == pytest.approx(1.5876, abs=1e-4)          # « finished thickness 1.59 mm »

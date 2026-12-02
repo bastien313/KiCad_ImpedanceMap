@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from shapely.geometry import MultiLineString, Point
+from shapely.geometry import LineString, MultiLineString, Point
 from shapely.ops import nearest_points
 
 from .. import __version__
@@ -190,6 +190,14 @@ def _tangent_near(seg, p):
     return best
 
 
+def _path_line(path) -> Optional[LineString]:
+    """Axe 2D d'un chemin (toutes couches à plat) pour les abscisses le long du tracé."""
+    if path is None:
+        return None
+    pts, _, _ = path.polyline()
+    return LineString(pts) if len(pts) > 1 else None
+
+
 def _window(opt: AnalysisOptions, w: float, h_ref: float) -> float:
     if opt.window:
         return opt.window
@@ -254,6 +262,7 @@ class Engine:
         self.cancel = cancel or threading.Event()
         self.cache = cache or ResultCache(persist=self.opt.persist_cache)
         self._segs_cache: Dict[str, list] = {}
+        self._far_ctx: Dict[int, dict] = {}       # id(échantillon) -> {net: (tracé, abscisse, largeur)}
         missing = [n for n in bm.copper_names if n not in stackup.copper_names]
         if missing:
             raise ValueError(f"Le stackup choisi ne contient pas les couches {missing} du board "
@@ -286,6 +295,7 @@ class Engine:
         paths = build_paths(self._segs(net))
         out, cuts, si_cuts = [], [], []
         for path in paths:
+            line = _path_line(path)
             for s in self._sample(path):
                 self._check_cancel()
                 nrm = _normal(s.tangent)
@@ -296,6 +306,8 @@ class Engine:
                 sr = SampleResult(t.label, net, path.path_id, s.s, s.pos[0], s.pos[1], s.tangent[0], s.tangent[1],
                                   s.layer, w, s.status, s.reason, cx=s.pos[0], cy=s.pos[1])
                 out.append(sr)
+                if line is not None:
+                    self._far_ctx[id(sr)] = {net: (line, s.s, s.width)}
                 tg = [(net, 0.0, w)]
                 on_pad = self.bm.pads_at(s.pos, s.layer, net)
                 if s.status == "ok":
@@ -341,8 +353,12 @@ class Engine:
         nc = self.bm.netclasses.get(t.netclass)
         paths = build_paths(self._segs(p_net))
         main_id = main_path_id(paths)
+        n_paths = build_paths(n_segs)
+        n_main = next((p for p in n_paths if p.path_id == main_path_id(n_paths)), None)
+        n_line = _path_line(n_main) if n_main is not None else None
         out, cuts, si_cuts = [], [], []
         for path in paths:
+            p_line = _path_line(path)
             for s in self._sample(path):
                 self._check_cancel()
                 sr = SampleResult(t.label, p_net, path.path_id, s.s, s.pos[0], s.pos[1], s.tangent[0], s.tangent[1],
@@ -360,6 +376,13 @@ class Engine:
                 q = nearest_points(any_n, Point(s.pos))[0] if any_n is not None else None
                 if q is not None:
                     sr.nx, sr.ny = q.x, q.y
+                ctx = {}
+                if p_line is not None:
+                    ctx[p_net] = (p_line, s.s, s.width)
+                if n_line is not None and q is not None:
+                    ctx[n_net] = (n_line, n_line.project(q), s.width)
+                if ctx:
+                    self._far_ctx[id(sr)] = ctx
                 if s.status != "ok":
                     continue
                 if mls is None:
@@ -404,6 +427,25 @@ class Engine:
                              True))
         return out, cuts, si_cuts, paths
 
+    def _far_fn(self, sr):
+        """Rappel `same_net_far` de la coupe de l'échantillon sr (None si pas de contexte)."""
+        ctx = self._far_ctx.get(id(sr))
+        if not ctx:
+            return None
+
+        def far(pt, net, layer, lat):
+            c = ctx.get(net)
+            if c is None:
+                return False
+            line, s0, w = c
+            p = Point(pt)
+            if line.distance(p) > 0.75 * w + 1e-5:
+                return False                # pas sur l'axe du tracé : pad, zone, branche -> règle habituelle
+            # même tracé, mais atteint par un long détour : autre portion (serpentin, retour). Pour un pad
+            # ou un coin, le chemin le long du tracé est du même ordre que la distance latérale.
+            return abs(line.project(p) - s0) > 1.5 * lat + w
+        return far
+
     def _via_radius_at(self, p, tol: float = 5e-6) -> float:
         r = 0.0
         for v in self.bm.vias:
@@ -445,13 +487,16 @@ class Engine:
         pending: Dict[str, List[SampleResult]] = {}
         n_cut = len(all_cuts)
         ignored_vias: Dict[str, int] = {}
+        far_legs: Dict[str, int] = {}
         for i, (sr, c, nrm, half, tg, layer, free) in enumerate(all_cuts):
             self._check_cancel()
             if i % 20 == 0:
                 self.progress(0.05 + 0.15 * i / max(n_cut, 1), f"Coupes : {i}/{n_cut}")
             xs, info = build_cut(self.bm, self.stackup, c, nrm, half, tg, layer,
                                  CutOptions(quantum=self.opt.quantum, etch_factor=self.opt.etch_factor,
-                                            free_width=free))
+                                            free_width=free, same_net_far=self._far_fn(sr)))
+            if info.far_legs:
+                far_legs[sr.target] = far_legs.get(sr.target, 0) + 1
             sr.references = info.references
             if free and info.signal_widths:
                 sr.width = info.signal_widths[0]
@@ -478,7 +523,7 @@ class Engine:
             self._check_cancel()
             xs, info = build_cut(self.bm, self.stackup, c, nrm, half, tg, layer,
                                  CutOptions(quantum=self.opt.quantum, etch_factor=self.opt.etch_factor,
-                                            merge_same_net=True))
+                                            merge_same_net=True, same_net_far=self._far_fn(sr)))
             if xs is None or info.status == "error":
                 continue
             key = ResultCache.key(xs.quantized_key(self.opt.quantum / 10), self.opt.mode)
@@ -527,6 +572,13 @@ class Engine:
             except Exception as e:  # noqa: BLE001 — l'analyse d'impédance reste valable sans ces modèles
                 tr.element_notes = [f"modèles localisés indisponibles : {e}"]
         for tr in reports:
+            n = far_legs.get(tr.label, 0)
+            if n:
+                tr.warnings.append(
+                    f"{n} coupe(s) voient une autre portion du même tracé (jambe voisine d'un serpentin) : traitée "
+                    f"comme conducteur voisin au repos (0 V), pas fusionnée au signal. Le couplage réel entre "
+                    f"jambes (signal décalé dans le temps) n'est pas modélisé ; écarter les jambes d'au moins "
+                    f"3 à 4 × l'écart de la paire le rend négligeable.")
             n = ignored_vias.get(tr.label, 0)
             if n:
                 tr.warnings.append(

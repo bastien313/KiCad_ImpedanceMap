@@ -60,8 +60,13 @@ Rapport complet d'exemple : [examples/demo_report.html](examples/demo_report.htm
   Paires détectées par netclass puis par suffixes `_P/_N`, `+/-`, `P/N` (ex. `USB_DP`/`USB_DN`).
   L'impédance cible peut être lue dans le nom de la netclass (`USB_90R` → 90 Ω).
 * **Stackup au choix** : celui du board (lu par l'API), un des **32 stackups d'impédance JLCPCB**
-  (4 et 6 couches, 1,6 mm, relevés sur jlcpcb.com/impedance) + 7 stackups 2 couches dérivés, ou un
-  **stackup perso** (JSON, éditable dans le dialogue).
+  (4 et 6 couches, 1,6 mm, relevés sur jlcpcb.com/impedance) + le **JLC08161H-7628** (8 couches, relevé
+  sur le calculateur JLCPCB) + 7 stackups 2 couches dérivés, ou un **stackup perso** (JSON, éditable
+  dans le dialogue).
+* **Analyse combinée** : un signal qui traverse des composants série (condensateur de liaison, self de
+  mode commun, ferrite, résistance série) change de net à chaque composant ; ces nets peuvent être
+  analysés comme **un seul tracé** (option du dialogue, `--chain` en ligne de commande). Voir
+  [Analyse combinée](#analyse-combinée-à-travers-des-composants).
 * **Coupes réelles** : tout le cuivre de toutes les couches (zones = remplissages réels, jamais les
   contours), masque de soudure conforme, trapèze de gravure optionnel.
 * **Physique** : matrice de capacités C et C0, L = μ0ε0·C0⁻¹, Z0 et εeff (simple) ; analyse modale
@@ -182,6 +187,24 @@ la CLI fonctionnent sans KiCad.
    (menu Outils > Plugins externes). Seuls les objets du plugin sont supprimés, après décompte et
    confirmation ; annulable par Ctrl+Z.
 
+### Analyse combinée (à travers des composants)
+Cas typique : voie USB 3 / PCIe `U1 ▸ condensateur de liaison ▸ piste ▸ self de mode commun ▸ connecteur`,
+soit trois nets par brin. Cocher **Analyse combinée** puis sélectionner (ou cocher) les nets de la
+chaîne ; **un seul brin suffit** pour une paire : le brin partenaire est cherché par les noms (`_P/_N`,
+`+/-`, `P/N`, y compris `Net-(U1-TX+)`) puis vérifié par ses propres composants.
+* Composants reconnus : **2 à 4 pads** reliant deux nets de la chaîne. Self de mode commun (4 pads) :
+  l'entrée et la sortie d'un enroulement sont supposées **en face** l'une de l'autre de part et d'autre
+  du corps. Composants à plus de 4 pads (CI, redriver) : jamais traversés.
+* La nature du composant est inconnue : son **corps n'est pas simulé**, son effet est un modèle au choix :
+  * **ligne adaptée** (défaut) : tronçon à l'impédance cible, de la longueur pad à pad (délai, pas de
+    réflexion) ; la longueur compte dans les longueurs P / N ;
+  * **transparent** : entrée et sortie confondues (ni délai ni réflexion) ; la longueur est exclue.
+
+  Dans les deux cas les **pads** du composant restent du cuivre du tracé et sont vus par les coupes
+  (modèle localisé « pad »), comme tout pad sur le trajet.
+* Une inversion de polarité nominale le long d'un brin (ex. `SSTX+ ▸ … ▸ C1_TX1N`, croisement dans la
+  self) est signalée : normale si voulue (USB 3 et PCIe corrigent la polarité d'une voie).
+
 > KiCad 10 ne permet pas de colorer individuellement un objet par l'API (seules les couleurs de couche
 > et de net/netclass existent, et elles sont globales). D'où les trois couches User : choisissez-leur
 > des couleurs contrastées dans le panneau Apparence (ex. vert / rouge / bleu).
@@ -237,6 +260,9 @@ python -m impedance_map analyze mon_board.kicad_pcb --netclass USB_90R --stackup
 python -m impedance_map analyze --live --pairs --overlay
 ```
 ```bash
+python -m impedance_map analyze mon_board.kicad_pcb --chain --nets "Net-(U1-SSTX+)" USB_SSTX_P CONN_TX1N --signal "USB 3.x Gen 1 (5 Gb/s)"
+```
+```bash
 python -m impedance_map synth --stackup jlcpcb:JLC04161H-7628 --layer F.Cu --z 90 --gap 0.2
 ```
 ```bash
@@ -247,7 +273,10 @@ python -m impedance_map ui examples/demo_impedance.kicad_pcb
 ```
 Options utiles de `analyze` : `--step`, `--window`, `--mode precise`, `--etch`, `--tol`, `--z`,
 `--zdiff`, `--json`, `--workers`, `--no-cache` ; intégrité du signal : `--signal "USB 3.x Gen 1 (5 Gb/s)"`,
-`--bitrate` (Mb/s), `--rise` (ps), `--freq` (MHz, mode RF), `--zref`, `--no-signal`.
+`--bitrate` (Mb/s), `--rise` (ps), `--freq` (MHz, mode RF), `--zref`, `--no-signal` (préréglages : USB 2.0 / 3.x,
+PCIe Gen 2 / 3, HDMI 1.4 / 2.0, Ethernet 100BASE-TX / 1000BASE-T, MIPI D-PHY, **Raspberry Pi CM4 CSI-2 / DSI** avec
+repère d'appariement P/N 0,15 mm) ; analyse combinée :
+`--chain` (avec `--nets`), `--component-model line|transparent`.
 
 ## Stackups
 
@@ -255,6 +284,7 @@ Options utiles de `analyze` : `--step`, `--window`, `--mode precise`, `--etch`, 
 |---|---|---|
 | Board | « Stackup du board » | Lu par l'API (kicad-python ≥ 0.8 / KiCad ≥ 10.0.6 pour εr et masque détaillés) ; repli sur la section `(setup (stackup …))` du fichier sinon. |
 | JLCPCB | liste filtrée par nombre de couches | 32 stackups officiels relevés sur <https://jlcpcb.com/impedance> le 2026-09-25 : Dk prepreg 7628 = 4,4 ; 3313 = 4,1 ; 1080 = 3,91 ; 2116 = 4,16 ; core = 4,6 ; masque C1 = 1,2 mil, C2 = 0,6 mil, εr 3,8. Les stackups 2 couches sont **dérivés** (non publiés comme stackups d'impédance), marqués « non officiel ». Régénération : `python tools/fetch_jlcpcb_stackups.py`. |
+| JLCPCB 8 couches | idem | `JLC08161H-7628` relevé sur le calculateur d'impédance JLCPCB (onglet 8 couches) le 2026-12-02 : prepregs externes 0,2104 mm, **prepregs internes 0,2028 mm** (résine absorbée par le cuivre interne des deux côtés), cores 0,2 mm ; 1,5876 mm (« finished 1.59 mm »). Fichier `stackup/data/jlcpcb_stackups_extra.json`, **non régénéré** par `fetch_jlcpcb_stackups.py` (la page HTML ne contient pas les 8 couches) ; ses entrées s'ajoutent au chargement. |
 | Perso | fichier JSON | Créé depuis le dialogue (« Voir / éditer… » → « Enregistrer sous… ») ou à la main. |
 
 Le nombre de couches cuivre du stackup doit correspondre au board (les noms sont réattribués dans

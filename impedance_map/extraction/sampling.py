@@ -286,6 +286,11 @@ def sample_path(path: Path, opt: SamplingOptions, h_ref_of_layer, via_radius_at=
             r = via_radius_at(a.end) if via_radius_at else 0.0
             events.append((sv, "changement de couche (via)", max(zone, 2.0 * r)))
             continue
+        if a.seg.component or b.seg.component:
+            # entrée / sortie d'un composant traversé (analyse combinée) : pas un coin de piste ; les points
+            # du tronçon virtuel sont marqués plus bas, ceux des pads par les coupes (modèle localisé)
+            events.append((sv, "", max(0.5 * w, 5e-5)))
+            continue
         ang = math.degrees(math.acos(max(-1.0, min(1.0, _dot(_dir(a), _dir_from_elem_start(b))))))
         if ang > opt.corner_angle_deg:
             events.append((sv, f"coin {ang:.0f}°", zone))
@@ -321,6 +326,10 @@ def sample_path(path: Path, opt: SamplingOptions, h_ref_of_layer, via_radius_at=
         smp = Sample(net=path.net, path_id=path.path_id, s=float(sq), pos=(float(p[0]), float(p[1])),
                      tangent=(float(d[0] / dn), float(d[1] / dn)), layer=seg.layer, width=seg.width,
                      seg_uid=seg.uid, radius=seg.radius)
+        if seg.component:
+            smp.status, smp.reason = "discontinuity", f"composant {seg.component} traversé"
+            out.append(smp)
+            continue
         for sv, why, z in events:
             if why and abs(sq - sv) < z:
                 smp.status, smp.reason = "discontinuity", why

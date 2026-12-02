@@ -31,6 +31,7 @@ class Target:
     tol: float                      # fraction (0.10 = ±10 %)
     netclass: str = ""
     source: str = ""                # comment la cible a été définie
+    chain: Optional[dict] = None    # analyse combinée (chains.py) : nets d'origine, composants, modèle
 
     @property
     def z_min(self) -> float:

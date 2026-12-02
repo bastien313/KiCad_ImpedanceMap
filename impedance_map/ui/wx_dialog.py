@@ -10,7 +10,7 @@ import wx.grid
 
 from ..analysis import Cancelled
 from ..stackup import Stackup
-from .controller import Controller, UiSettings
+from .controller import COMPONENT_CHOICES, COMPONENT_KEYS, Controller, UiSettings
 
 USER_LAYERS = [f"User.{i}" for i in range(1, 10)] + ["Eco1.User", "Eco2.User", "Cmts.User", "Dwgs.User"]
 
@@ -62,6 +62,18 @@ class ImpedanceDialog(wx.Dialog):
         box.Add(self.cls_choice, 0, wx.EXPAND | wx.ALL, 2)
         self.cb_pairs = wx.CheckBox(p, label="Détecter les paires (netclass puis suffixes _P/_N, +/-, P/N)")
         box.Add(self.cb_pairs, 0, wx.ALL, 2)
+        self.cb_chain = wx.CheckBox(p, label="Analyse combinée : nets reliés par des composants série "
+                                             "(condensateur de liaison, self de mode commun…)")
+        self.cb_chain.SetToolTip("Sélection ou nets cochés : les nets reliés par un composant à 2–4 pads forment un "
+                                 "seul tracé. Pour une paire, un seul brin suffit (le partenaire est cherché par "
+                                 "les noms).")
+        self.cb_chain.Bind(wx.EVT_CHECKBOX, lambda e: self._update_enable())
+        box.Add(self.cb_chain, 0, wx.ALL, 2)
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.Add(wx.StaticText(p, label="Composant traversé :"), 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 18)
+        self.chain_model = wx.Choice(p, choices=[COMPONENT_CHOICES[k] for k in COMPONENT_KEYS])
+        row.Add(self.chain_model, 1, wx.LEFT, 6)
+        box.Add(row, 0, wx.EXPAND | wx.ALL, 2)
         pairs = self.ctl.pairs()
         box.Add(wx.StaticText(p, label=f"{len(pairs)} paire(s) détectée(s) : " + (", ".join(pairs[:4]) +
                                                                                    (" …" if len(pairs) > 4 else ""))),
@@ -230,6 +242,9 @@ class ImpedanceDialog(wx.Dialog):
         elif self.cls_choice.GetCount():
             self.cls_choice.SetSelection(0)
         self.cb_pairs.SetValue(s.detect_pairs)
+        self.cb_chain.SetValue(s.combine_chain)
+        self.chain_model.SetSelection(COMPONENT_KEYS.index(s.component_model)
+                                      if s.component_model in COMPONENT_KEYS else 0)
         self.t_zs.SetValue(f"{s.z_single:g}")
         self.t_zd.SetValue(f"{s.z_diff:g}")
         self.t_tol.SetValue(f"{s.tol_pct:g}")
@@ -282,6 +297,8 @@ class ImpedanceDialog(wx.Dialog):
         s.nets = self._checked_nets()
         s.netclass = self.cls_choice.GetStringSelection()
         s.detect_pairs = self.cb_pairs.GetValue()
+        s.combine_chain = self.cb_chain.GetValue()
+        s.component_model = COMPONENT_KEYS[max(self.chain_model.GetSelection(), 0)]
         s.z_single = _num(self.t_zs, 50.0)
         s.z_diff = _num(self.t_zd, 100.0)
         s.tol_pct = _num(self.t_tol, 10.0)
@@ -319,6 +336,9 @@ class ImpedanceDialog(wx.Dialog):
         self.filter.Enable(nets)
         self.net_list.Enable(nets)
         self.cls_choice.Enable(self.rb_cls.GetValue())
+        chain_ok = self.rb_sel.GetValue() or nets
+        self.cb_chain.Enable(chain_ok)
+        self.chain_model.Enable(chain_ok and self.cb_chain.GetValue())
         self.jlc_choice.Enable(self.rs_jlc.GetValue())
         self.custom_file.Enable(self.rs_custom.GetValue())
         self.cb_overlay.Enable(self.ctl.live)

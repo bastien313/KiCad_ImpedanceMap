@@ -85,3 +85,41 @@ def test_map_draws_n_strand_where_it_is(run):
     yn = (10 * MM + W + GAP) * 1e3
     # des bandes du brin N à y = 10,35 mm (et non à une position déduite de P par symétrie)
     assert f" {yn:.3f}L" in svg or f" {yn:.3f}\"" in svg
+
+
+def _fanout_pair_board():
+    """Paire F.Cu sortant de deux pads écartés de 0,72 mm (≈ 2 × le pas de la paire) par un éventail
+    symétrique à 45°, puis droite : longueurs égales (cas d'une paire USB 3 sur ses condensateurs)."""
+    st = jlcpcb_stackup("JLC04161H-7628")
+    pitch = W + GAP
+    pad_dy = 0.36 * MM
+    d = pad_dy - pitch / 2                       # course transversale de l'éventail
+    xa = 2 * MM + d                              # fin de l'éventail d'entrée
+    pts_p = [(2 * MM, 10 * MM - pad_dy), (xa, 10 * MM - pitch / 2), (12 * MM, 10 * MM - pitch / 2)]
+    pts_n = [(2 * MM, 10 * MM + pad_dy), (xa, 10 * MM + pitch / 2), (12 * MM, 10 * MM + pitch / 2)]
+    segs = []
+    for net, pts in (("D_P", pts_p), ("D_N", pts_n)):
+        for k in range(len(pts) - 1):
+            segs.append(Seg(f"{net}{k}", net, "F.Cu", W, pts[k], pts[k + 1]))
+    pads = [PadObj(f"C1.{k}", net, p[0], {"F.Cu": Point(p[0]).buffer(0.25 * MM)}, ref=f"C1.{k}")
+            for k, (net, p) in enumerate((("D_P", pts_p), ("D_N", pts_n)))]
+    zones = [ZoneObj("g", "GND", "plan", ["In1.Cu"], {"In1.Cu": box(0, 0, 30 * MM, 20 * MM)})]
+    return BoardModel("fan", st, st.copper_names, segs=segs, pads=pads, zones=zones)
+
+
+def test_skew_curve_ignores_fanout_projection():
+    """Éventail symétrique d'entrée de pads : longueurs égales, la courbe d'écart cumulé ne doit pas
+    montrer de pic de projection (points non parallèles exclus)."""
+    bm = _fanout_pair_board()
+    r = Engine(bm, bm.stackup, AnalysisOptions(workers=1, persist_cache=False)).run(
+        build_targets(bm, nets=["D_P"], z_diff=90))
+    p = r.targets[0].pair
+    assert abs(p["delta_mm"]) < 1e-6
+    assert p["curve_delta_mm"], "la partie couplée doit avoir des points"
+    assert max(abs(v) for v in p["curve_delta_mm"]) < 0.005
+    # aucun point MESURÉ dans l'éventail (avant : pic de −0,21 mm par projection) ; la courbe y est
+    # interpolée depuis l'ancre (0, 0) et finit sur l'écart total
+    fan = (0.36 - (W + GAP) / 2 / MM) * math.sqrt(2)
+    meas = [x for x, m in zip(p["curve_s_mm"], p["curve_measured"]) if m]
+    assert meas and min(meas) > fan - 1e-6
+    assert p["curve_s_mm"][0] == 0.0 and p["curve_delta_mm"][-1] == pytest.approx(p["delta_mm"], abs=1e-9)

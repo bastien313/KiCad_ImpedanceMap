@@ -4,6 +4,7 @@ Exemples :
     python -m impedance_map analyze examples/demo_impedance.kicad_pcb --pairs --report out.html
     python -m impedance_map analyze board.kicad_pcb --nets MS_50 SL_50 --stackup jlcpcb:JLC04161H-7628
     python -m impedance_map analyze --live --netclass USB_90R --overlay       (KiCad ouvert)
+    python -m impedance_map analyze board.kicad_pcb --chain --nets "Net-(U1-TX+)" TX_P CONN_TXP
     python -m impedance_map synth --stackup jlcpcb:JLC04161H-7628 --layer F.Cu --z 90 --gap 0.2
     python -m impedance_map stackups --layers 4
     python -m impedance_map stackup-show jlcpcb:JLC04161H-7628 [--json out.json]
@@ -36,9 +37,20 @@ def cmd_analyze(args):
     from .stackup import load_stackup
     bm, board_st, ctl = _load_board(args)
     st = load_stackup(args.stackup, bm.copper_names, board_st)
-    tg = build_targets(bm, nets=args.nets or [], netclass=args.netclass, all_pairs=args.pairs,
-                       z_single=args.z, z_diff=args.zdiff, tol=args.tol / 100, pair_detection=not args.no_pair_detection,
-                       z_from_class=not args.no_z_from_netclass)
+    notes = []
+    if args.chain:
+        from .extraction.chains import combined_targets
+        if not args.nets:
+            print("--chain s'applique aux nets donnés par --nets.", file=sys.stderr)
+            return 2
+        bm, tg, notes = combined_targets(bm, args.nets, model=args.component_model, z_single=args.z,
+                                         z_diff=args.zdiff, tol=args.tol / 100,
+                                         pair_detection=not args.no_pair_detection,
+                                         z_from_class=not args.no_z_from_netclass)
+    else:
+        tg = build_targets(bm, nets=args.nets or [], netclass=args.netclass, all_pairs=args.pairs,
+                           z_single=args.z, z_diff=args.zdiff, tol=args.tol / 100,
+                           pair_detection=not args.no_pair_detection, z_from_class=not args.no_z_from_netclass)
     if not tg:
         print("Aucune cible : utilisez --nets, --netclass ou --pairs.", file=sys.stderr)
         return 2
@@ -52,6 +64,7 @@ def cmd_analyze(args):
 
     eng = Engine(bm, st, opt, progress=progress)
     run = eng.run(tg)
+    run.warnings = notes + run.warnings
     if not args.quiet:
         print()
     for tr in run.targets:
@@ -76,7 +89,8 @@ def cmd_analyze(args):
         spec = SignalSpec(name, "rf" if args.freq else base.kind,
                           args.bitrate * 1e6 if args.bitrate else base.bitrate,
                           args.rise * 1e-12 if args.rise else base.rise,
-                          args.freq * 1e6 if args.freq else base.freq, args.zref)
+                          args.freq * 1e6 if args.freq else base.freq, args.zref, match_mm=base.match_mm,
+                          z_diff=base.z_diff, note=base.note)
         analyze_run(run, spec)
         for tr in run.targets:
             g = tr.signal
@@ -193,6 +207,12 @@ def main(argv=None):
     a.add_argument("--mode", choices=["fast", "precise"], default="fast")
     a.add_argument("--workers", type=int, default=None)
     a.add_argument("--no-cache", action="store_true", help="ne pas lire/écrire le cache disque")
+    a.add_argument("--chain", action="store_true",
+                   help="analyse combinée : les --nets reliés par des composants série (condensateur de liaison, "
+                        "self de mode commun…) forment un seul tracé ; brin partenaire cherché par les noms")
+    a.add_argument("--component-model", choices=["line", "transparent"], default="line",
+                   help="effet d'un composant traversé : line = ligne adaptée de la longueur pad à pad (défaut), "
+                        "transparent = entrée et sortie confondues")
     a.add_argument("--report", help="rapport HTML")
     a.add_argument("--json", help="résultats JSON")
     a.add_argument("--overlay", action="store_true", help="créer l'overlay (avec --live)")

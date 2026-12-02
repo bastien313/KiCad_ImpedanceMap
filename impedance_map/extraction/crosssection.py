@@ -9,8 +9,11 @@ Règles physiques (documentées dans docs/PHYSICS.md) :
   * nets autres que les cibles -> conducteurs au repos, 0 V (GROUND) ;
   * cuivre sans net -> conducteur FLOTTANT (charge nette nulle), un corps par îlot ;
   * cuivre du même net que la cible mais distinct de la piste : s'il est à moins de
-    `self_zone` de la piste -> discontinuité (coin, méandre, pad, via du même net) ;
-    plus loin -> traité comme conducteur au repos (0 V) ;
+    `self_zone` de la piste -> discontinuité (coin, pad, via du même net) ; plus loin -> traité
+    comme conducteur au repos (0 V). EXCEPTION : si `same_net_far` dit que ce cuivre appartient à une
+    AUTRE PORTION du tracé (jambe voisine d'un serpentin, retour du tracé sur lui-même : loin le long
+    du chemin), c'est un conducteur voisin au repos (0 V) même tout près — jamais fusionné au signal
+    (avant : la jambe voisine était fusionnée en « pad » et donnait ~57 Ω au lieu de ~95 Ω) ;
   * vias / pads traversants DU MÊME NET coupés par la ligne près de la cible -> discontinuité ;
     ceux des autres nets (clôture de vias d'une ligne coplanaire, vias de couture) ne le sont pas :
     leurs pastilles sont dans le cuivre des couches, leur fût est ignoré (comme dans les
@@ -29,7 +32,7 @@ Règles physiques (documentées dans docs/PHYSICS.md) :
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..solver.geometry import Conductor, CrossSection, MaskSpec, Slab, FLOATING, GROUND, SIGNAL
 from ..stackup.model import CORE, DIELECTRIC, Stackup
@@ -49,6 +52,9 @@ class CutOptions:
     merge_same_net: bool = False       # modèle localisé (pads) : le cuivre du même net proche de la
     #                                    piste est au potentiel du signal au lieu d'être à 0 V
     free_width: bool = False           # largeur du signal = cuivre coupé (zone du net), sans test
+    # same_net_far(point, net, couche, distance latérale) -> True si le cuivre du même net en ce point
+    # appartient à une autre portion du tracé (serpentin) : voisin au repos, pas une discontinuité
+    same_net_far: Optional[Callable] = None
 
 
 @dataclass
@@ -60,6 +66,7 @@ class CutInfo:
     gap: float = float("nan")
     warnings: List[str] = field(default_factory=list)
     ignored_vias: int = 0              # fûts de vias d'autres nets proches de la piste, ignorés
+    far_legs: int = 0                  # autres portions du même tracé (serpentin) vues comme voisins à 0 V
 
 
 def _covers(iv: CutInterval, a: float, b: float, tol: float = 1e-9) -> bool:
@@ -142,6 +149,23 @@ def build_cut(bm: BoardModel, stackup: Stackup, center: Pt, direction: Pt, half:
                 break
             info.ignored_vias += 1
 
+    sig_c = [iv.center for iv in sig_iv]
+
+    def d_far(iv, a, b, L) -> bool:
+        """Cuivre du même net proche, mais appartenant à une autre portion du tracé (serpentin) ?"""
+        if opt.same_net_far is None:
+            return False
+        d = max(s_lo - b, a - s_hi, 0.0)
+        if d >= self_zone:
+            return False                        # loin : déjà au repos (0 V) par la règle générale
+        um = 0.5 * (a + b)
+        pt = (center[0] + direction[0] * um, center[1] + direction[1] * um)
+        lat = min(abs(um - c) for c in sig_c)
+        if opt.same_net_far(pt, iv.net, L, lat):
+            info.far_legs += 1
+            return True
+        return False
+
     # ------------------------------------------------ conducteurs
     conds: List[Conductor] = []
     sig_ids = {id(iv): k for k, iv in enumerate(sig_iv)}
@@ -157,6 +181,8 @@ def build_cut(bm: BoardModel, stackup: Stackup, center: Pt, direction: Pt, half:
             k = sig_ids.get(id(iv))
             if k is not None:
                 role, idx = SIGNAL, k
+            elif iv.net in target_nets and d_far(iv, a, b, L):
+                role, idx = GROUND, -1          # autre portion du tracé (serpentin) : voisin au repos
             elif iv.net in target_nets:
                 d = max(s_lo - b, a - s_hi, 0.0)
                 if d < self_zone and info.status == "ok":
